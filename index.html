@@ -325,57 +325,19 @@
     const CONFIDENCE_THRESHOLD = 0.80;
     const IGNORED_CLASSES = ["unknown", "other plant"];
 
-    const ROBOFLOW_WORKSPACE = "haikal-lamo";
-    const ROBOFLOW_WORKFLOW_ID = "YOUR_WORKFLOW_ID"; // haikal-lamo
-    const ROBOFLOW_API_KEY = "YOUR_API_KEY";         // 2oSdiBCM5nXZyg5IsFNH
-    const WORKFLOW_URL = `https://serverless.roboflow.com/infer/workflows/${ROBOFLOW_WORKSPACE}/${ROBOFLOW_WORKFLOW_ID}`;
+    const ROBOFLOW_MODEL_ID = "plant-disease-f6ggo/3";
+    const ROBOFLOW_API_KEY = "2oSdiBCM5nXZyg5IsFNH";
+    const INFER_URL = `https://serverless.roboflow.com/${ROBOFLOW_MODEL_ID}`;
 
     // =========================================================
-    // 2. HYDROCARES DATASET DIAGNOSIS MAPPING
+    // 2. CROP-SPECIFIC HYDROPONIC TARGETS (CITYFARM)
     // =========================================================
-    const DIAGNOSIS_MAP = {
-      "Selada-Diseased": {
-        status: "critical",
-        badgeText: "Disease Detected",
-        condition: "Lettuce Foliar Disease / Tipburn Stress",
-        details: "Lesions, marginal necrosis, or pathogen spotting detected on lettuce foliage.",
-        action: "Isolate affected NFT channel, check root zone DO (>6 mg/L), verify EC (1.2–1.6 mS/cm) and pH (5.8–6.2), and improve airflow."
-      },
-      "Selada-Healthy": {
-        status: "healthy",
-        badgeText: "Healthy",
-        condition: "Healthy Lettuce Foliage",
-        details: "Turgid leaf tissue with uniform chlorophyll and no visible disease lesions.",
-        action: "Maintain current Fertilizer A/B dosing schedule and reservoir pH (5.8–6.2)."
-      },
-      "Pakcoy-Diseased": {
-        status: "critical",
-        badgeText: "Disease Detected",
-        condition: "Pak Choi Foliar Infection / Nutrient Stress",
-        details: "Spotting, yellowing, or tissue breakdown detected on Brassica foliage.",
-        action: "Prune symptomatic outer leaves, inspect undersides for pests, and check Calcium/Magnesium balance and EC (1.5–2.0 mS/cm)."
-      },
-      "Pakcoy-Healthy": {
-        status: "healthy",
-        badgeText: "Healthy",
-        condition: "Healthy Pak Choi Foliage",
-        details: "Vigorous green leaf blade and clean petiole with no signs of stress.",
-        action: "Continue routine EC and water temperature monitoring (<28°C)."
-      },
-      "Bayam-Diseased": {
-        status: "critical",
-        badgeText: "Disease Detected",
-        condition: "Spinach / Amaranth Foliar Disease",
-        details: "Chlorotic spots or fungal/bacterial blight indicators detected.",
-        action: "Reduce leaf wetness, sanitize tools, and verify reservoir pH (6.0–6.5) and EC (1.4–1.8 mS/cm)."
-      },
-      "Bayam-Healthy": {
-        status: "healthy",
-        badgeText: "Healthy",
-        condition: "Healthy Spinach Foliage",
-        details: "Clean leaf surface with healthy coloration and no lesion markers.",
-        action: "Maintain current nutrient tank concentration and light cycle."
-      }
+    const CROP_TARGETS = {
+      "green coral": "Target EC: 1.2–1.6 mS/cm | pH: 5.8–6.2 | Temp: 22–26°C",
+      "butterhead": "Target EC: 1.2–1.6 mS/cm | pH: 5.8–6.2 | Temp: 22–26°C",
+      "swiss chard": "Target EC: 1.8–2.3 mS/cm | pH: 6.0–6.5 | Temp: 22–27°C",
+      "sweet basil": "Target EC: 1.0–1.6 mS/cm | pH: 5.5–6.2 | Temp: 24–28°C",
+      "spearmint": "Target EC: 1.6–2.2 mS/cm | pH: 5.8–6.4 | Temp: 22–26°C"
     };
 
     // =========================================================
@@ -468,7 +430,7 @@
     }
 
     // =========================================================
-    // 7. ROBOFLOW SERVERLESS WORKFLOW REQUEST
+    // 7. ROBOFLOW OBJECT DETECTION REQUEST (plant-disease-f6ggo/3)
     // =========================================================
     scanBtn.addEventListener("click", async () => {
       if (isScanning) return;
@@ -477,36 +439,34 @@
       scanBtn.textContent = "Analyzing Leaf Health...";
 
       const lockedSpecies = speciesEl.textContent;
+      const cropKey = lockedSpecies.toLowerCase().trim();
       const base64Image = captureCleanBase64();
 
       try {
-        const response = await fetch(WORKFLOW_URL, {
+        const response = await fetch(INFER_URL, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            api_key: ROBOFLOW_API_KEY,
-            inputs: {
-              image: { type: "base64", value: base64Image },
-              classes: "Bayam-Diseased, Bayam-Healthy, Pakcoy-Diseased, Pakcoy-Healthy, Selada-Diseased, Selada-Healthy"
-            }
-          })
+          headers: {
+            "Authorization": `Bearer ${ROBOFLOW_API_KEY}`,
+            "Content-Type": "application/x-www-form-urlencoded"
+          },
+          body: base64Image
         });
 
         if (!response.ok) {
           const errText = await response.text();
-          throw new Error(`HTTP ${response.status}: ${errText.slice(0, 120)}`);
+          throw new Error(`HTTP ${response.status}: ${errText.slice(0, 140)}`);
         }
 
         const data = await response.json();
-        const report = parseRoboflowWorkflow(data);
+        const report = parseRoboflowDetections(data, cropKey);
         renderDiagnosisCard(lockedSpecies, report);
       } catch (err) {
         renderDiagnosisCard(lockedSpecies, {
           status: "critical",
           badgeText: "API Error",
-          condition: "Roboflow Workflow Failed",
+          condition: "Roboflow Inference Failed",
           details: err.message,
-          action: "Verify your Workflow ID, API key, and internet connection, then retry."
+          action: "Check mobile internet connection and API key status, then retry."
         });
       } finally {
         isScanning = false;
@@ -515,57 +475,48 @@
     });
 
     // =========================================================
-    // 8. RESILIENT WORKFLOW JSON PARSER
+    // 8. OBJECT DETECTION JSON PARSER (plant-disease-f6ggo/3)
     // =========================================================
-    function parseRoboflowWorkflow(data) {
-      const firstOutput = data?.outputs?.[0] || data;
-
-      let predictions = [];
-      if (Array.isArray(firstOutput?.predictions?.predictions)) {
-        predictions = firstOutput.predictions.predictions;
-      } else if (Array.isArray(firstOutput?.predictions)) {
-        predictions = firstOutput.predictions;
-      } else {
-        for (const val of Object.values(firstOutput || {})) {
-          if (Array.isArray(val?.predictions)) {
-            predictions = val.predictions;
-            break;
-          }
-        }
-      }
+    function parseRoboflowDetections(data, cropKey) {
+      const predictions = Array.isArray(data?.predictions) ? data.predictions : [];
+      const cropSpecs = CROP_TARGETS[cropKey] || "Target EC: 1.2–1.8 mS/cm | pH: 5.8–6.2";
 
       if (!predictions.length) {
         return {
           status: "healthy",
-          badgeText: "No Lesions Flagged",
-          condition: "No Disease Markers Detected",
-          details: "The Roboflow hydroponic model did not detect any disease spots or stress signatures on this leaf.",
-          action: "Continue routine EC/pH monitoring in your CityFarm reservoir."
+          badgeText: "Healthy (No Lesions)",
+          condition: "Optimal Foliar Condition",
+          details: "No disease bounding boxes, fungal spots, or chlorotic lesions detected on the leaf surface.",
+          action: `Maintain current Fertilizer A/B dosing. (${cropSpecs})`
         };
       }
 
+      // Sort detections by highest confidence first
       predictions.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
       const topHit = predictions[0];
-      const label = topHit.class || "Unknown";
+      const rawClass = (topHit.class || "Unknown").replace(/[-_]/g, " ");
       const confPct = Math.round((topHit.confidence || 0) * 100);
+      const isHealthyLabel = rawClass.toLowerCase().includes("healthy");
 
-      if (DIAGNOSIS_MAP[label]) {
-        const mapped = DIAGNOSIS_MAP[label];
+      if (isHealthyLabel) {
         return {
-          ...mapped,
-          badgeText: `${mapped.badgeText} (${confPct}%)`
+          status: "healthy",
+          badgeText: `Healthy (${confPct}%)`,
+          condition: `Verified Healthy (${rawClass})`,
+          details: `Model confirmed healthy tissue across ${predictions.length} detected leaf region(s).`,
+          action: `Continue routine monitoring. (${cropSpecs})`
         };
       }
 
-      const isDiseased = label.toLowerCase().includes("diseased");
+      // Collect unique detected issues if multiple lesions were found
+      const uniqueIssues = [...new Set(predictions.map(p => (p.class || "").replace(/[-_]/g, " ")))];
+
       return {
-        status: isDiseased ? "critical" : "healthy",
-        badgeText: `${label} (${confPct}%)`,
-        condition: isDiseased ? `Detected: ${label}` : `Healthy Specimen (${label})`,
-        details: `Roboflow workflow classified the leaf as ${label} with ${confPct}% confidence.`,
-        action: isDiseased
-          ? "Inspect reservoir EC, pH, and root oxygenation; isolate affected plant if lesions spread."
-          : "Maintain current hydroponic nutrient parameters."
+        status: confPct >= 75 ? "critical" : "warning",
+        badgeText: `Issue Detected (${confPct}%)`,
+        condition: `Detected: ${rawClass}`,
+        details: `Found ${predictions.length} affected region(s) (${uniqueIssues.join(", ")}). Inspect leaf undersides, root zone oxygenation, and nutrient balance.`,
+        action: `Prune affected foliage, verify reservoir EC/pH (${cropSpecs}), and check Fertilizer A/B levels.`
       };
     }
 
